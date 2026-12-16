@@ -28,6 +28,8 @@ class MPO_ladder:
         self.dof_dual = None
         self.sector = self._define_sector()
         self.cc = cc
+        # topological sector of the cylinder (pbc), +1 or -1
+        self.topological_sector = 1
 
     def _define_charges(self):
         if self.bc == "obc":
@@ -343,14 +345,30 @@ class MPO_ladder:
             if self.cc == "v":
                 mpo_list = self.mpo_Z2_ladder_generalized_obc_cc_v()
             elif self.cc == "h":
-                mpo_list = self.mpo_Z2_ladder_generalized_obc_cc_h()
+                mpo_list = self.mpo_Z2_dual_obc()
         elif self.bc == "pbc":
-            # mpo_list = self.mpo_Z2_ladder_generalized_pbc()
-            mpo_list = self.mpo_Z2_ladder_generalized_topological()
+            mpo_list = self.mpo_Z2_ladder_generalized_topological(
+                topological_sector=self.topological_sector
+            )
         self.mpo = mpo_list
         return mpo_list
 
-    def mpo_Z2_ladder_generalized_topological(self, topological_sector: Optional[Literal[1,-1]] = 1):
+    def mpo_Z2_ladder_generalized_topological(
+        self, topological_sector: Optional[Literal[1, -1]] = None
+    ):
+        """
+        mpo_Z2_ladder_generalized_topological
+
+        Dual MPO of the Z2 gauge theory on a cylinder (pbc along the rungs).
+        The right vertical boundary links enter as a longitudinal field on the
+        last column, sector * prod(charges) * Z_f. Taking both sectors (+1 and
+        -1) together reproduces the full Gauss-law spectrum of the gauge theory.
+
+        topological_sector: +1 or -1. Defaults to self.topological_sector.
+        """
+        if topological_sector is None:
+            topological_sector = self.topological_sector
+        assert topological_sector in (1, -1), "topological_sector must be +1 or -1"
         dof = self.l * self.L + 1
 
         prod_charges = np.prod(self.charges, axis=1).tolist()
@@ -402,8 +420,8 @@ class MPO_ladder:
                     self.mpo[0, -1] += (
                             -self.lamb
                             * topological_sector
-                            * coeff 
-                            * sparse_pauli_z(n=f, L=self.l).toarray() @ sparse_pauli_z(n=(self.l-1), L=self.l).toarray()
+                            * coeff
+                            * sparse_pauli_z(n=f, L=self.l).toarray()
                         )
 
             mpo_list.append(self.mpo)
@@ -478,7 +496,17 @@ class MPO_ladder:
         self.mpo = mpo_list
         return mpo_list
 
-    def mpo_Z2_ladder_generalized_obc_cc_h(self):
+    def mpo_TFIM_obc_2d(self):
+        """
+        mpo_TFIM_obc_2d
+
+        2D transverse-field Ising model with free edges on an l x L lattice,
+        H = - sum ZZ - lamb * sum X, with the charges entering the signs of the
+        vertical bonds of the interior rows. This is NOT the dual of the Z2
+        gauge theory with smooth boundaries: it equals the gauge theory with
+        the electric term removed on the boundary links (lamb = 1/g^2, energies
+        in units of 1/g). Use mpo_Z2_dual_obc for the gauge theory.
+        """
         # degrees of freedom
         dof = self.l * self.L
 
@@ -549,6 +577,40 @@ class MPO_ladder:
 
             mpo_list.append(self.mpo)
             self.mpo_skeleton()
+
+        self.mpo = mpo_list
+        return mpo_list
+
+    def mpo_Z2_dual_obc(self):
+        """
+        mpo_Z2_dual_obc
+
+        Dual MPO of the Z2 gauge theory with open (smooth) boundaries, in the
+        cc="h" convention: H = - param * (sum ZZ + boundary Z) - lamb * sum X,
+        with lamb = 1/g^2 and energies in units of 1/g. The boundary Z terms
+        are the electric field of the boundary links, with charge coefficients,
+        so charges on any row of the direct lattice are supported.
+        """
+        mpo_list = self.mpo_TFIM_obc_2d()
+        id_l = np.eye(2**self.l)
+        for c in range(self.L):
+            edge = np.zeros_like(id_l, dtype=complex)
+            # horizontal up and bottom boundary links
+            edge += np.prod(self.charges[0, : c + 1]) * sparse_pauli_z(n=0, L=self.l).toarray()
+            edge += (
+                np.prod(self.charges[self.l, : c + 1])
+                * sparse_pauli_z(n=self.l - 1, L=self.l).toarray()
+            )
+            # vertical left boundary links
+            if c == 0:
+                for f in range(self.l):
+                    edge += sparse_pauli_z(n=f, L=self.l).toarray()
+            # vertical right boundary links
+            if c == (self.L - 1):
+                for f in range(self.l):
+                    coeff = np.prod(self.charges[: f + 1, : self.L + 1])
+                    edge += coeff * sparse_pauli_z(n=f, L=self.l).toarray()
+            mpo_list[c][0, -1] += -self.param * edge
 
         self.mpo = mpo_list
         return mpo_list
