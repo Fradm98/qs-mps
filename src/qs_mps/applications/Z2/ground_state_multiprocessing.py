@@ -29,6 +29,11 @@ def ground_state_Z2_param(params):
                 rows=args_mps["charges_x"], columns=args_mps["charges_y"]
             )
             ladder.Z2._define_sector()
+    tsec = args_mps.get("topological_sector", 1)
+    ladder.Z2.topological_sector = tsec
+    if tsec == -1:
+        # keep sector -1 files apart from sector +1 ones (same suffix as get_gs_DMRG.py)
+        ladder.Z2.sector = f"{ladder.Z2.sector}_tsec_-1"
     
     if args_mps["excited"]:
         ladder.load_sites(
@@ -73,7 +78,13 @@ def ground_state_Z2_param(params):
         conv_tol=args_mps["conv_tol"],
         excited=args_mps["excited"],
         conv_criterion=args_mps.get("conv_criterion", "standard"),
+        eigsh_params=args_mps.get("eigsh_params"),
+        tol_schedule=args_mps.get("tol_schedule"),
+        eig_tol_schedule=args_mps.get("eig_tol_schedule"),
+        DMRG2=args_mps.get("DMRG2", False),
     )
+    if getattr(ladder, "dmrg_info", None) is not None and args_mps.get("tol_schedule"):
+        print(f"staged DMRG info: {ladder.dmrg_info}")
     print(f"mid-chain energy per sweep for h={param:.{precision}f}, chi={chi}:\n{ladder.mid_chain_energies}")
     # t_final = np.sum(t_dmrg)
     # t_final_gen = dt.timedelta(seconds=t_final)

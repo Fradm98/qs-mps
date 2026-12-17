@@ -1,3 +1,10 @@
+import os
+# One BLAS thread per process (set before numpy is imported). For small and medium bond
+# dimensions multithreaded BLAS is much slower; parallelize over runs instead.
+# Override by exporting OPENBLAS_NUM_THREADS / OMP_NUM_THREADS / MKL_NUM_THREADS.
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
 import argparse
 import numpy as np
 import datetime as dt
@@ -163,7 +170,49 @@ parser.add_argument(
     type=str,
 )
 
+parser.add_argument(
+    "-ts",
+    "--topological_sector",
+    help="Topological sector of the cylinder (pbc only): 1 or -1. By default 1. "
+    "Runs in sector -1 get '_tsec_-1' appended to the sector name in the saved files",
+    default=1,
+    type=int,
+    choices=[1, -1],
+)
+parser.add_argument(
+    "--tol_schedule",
+    help="Staged DMRG: decreasing energy tolerances, e.g. 1e-5 1e-8 1e-12 (replaces conv_tol, "
+    "forces the mid_chain criterion). number_sweeps is the budget split over the stages",
+    nargs="+",
+    type=float,
+    default=None,
+)
+parser.add_argument(
+    "--eig_tol_schedule",
+    help="Staged DMRG: eigsh tolerance per stage. By default min(1e-3, 0.1*sqrt(tol))",
+    nargs="+",
+    type=float,
+    default=None,
+)
+parser.add_argument("--ncv", help="Lanczos subspace size of eigsh", default=None, type=int)
+parser.add_argument("--eig_tol", help="eigsh tolerance (non-staged runs)", default=None, type=float)
+parser.add_argument("--maxiter", help="ARPACK restart cap per local eigsh", default=None, type=int)
+parser.add_argument(
+    "--dmrg2", help="Two-site DMRG. By default False (single site)", action="store_true"
+)
+
 args = parser.parse_args()
+if args.topological_sector != 1 and args.boundcond != "pbc":
+    raise ValueError("--topological_sector only applies to pbc (cylinder)")
+eigsh_params = {
+    k: v
+    for k, v in (("ncv", args.ncv), ("tol", args.eig_tol), ("maxiter", args.maxiter))
+    if v is not None
+}
+if args.tol_schedule:
+    if args.excited:
+        raise ValueError("--tol_schedule (staged DMRG) does not support --excited")
+    args.conv_criterion = "mid_chain"
 
 # # Redirect stdout and stderr to the log file
 # sys.stdout = open(f'results/logs/{args.logging}', 'w')
@@ -224,6 +273,8 @@ for L in args.Ls:
         charges_x = get_cx(L, args.length)
         charges_y = get_cy(args.l, args.boundcond, args.charges_y, R=args.length)
         sector = f"{len(charges_x)}_particle(s)_sector"
+    if args.topological_sector == -1:
+        sector = f"{sector}_tsec_-1"
     # init_state = np.zeros((d))
     # init_state[0] = 1
     # init_state = init_state.reshape((1,d,1))
@@ -254,6 +305,11 @@ for L in args.Ls:
             "cc": args.chargeconv,
             "excited": args.excited,
             "conv_criterion": args.conv_criterion,
+            "topological_sector": args.topological_sector,
+            "tol_schedule": args.tol_schedule,
+            "eig_tol_schedule": args.eig_tol_schedule,
+            "eigsh_params": eigsh_params,
+            "DMRG2": args.dmrg2,
         }
 
         if __name__ == "__main__":
